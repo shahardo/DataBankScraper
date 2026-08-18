@@ -29,8 +29,9 @@ data as clean JSON with no auth required.
 
 - `main.py` — entry point, launches `app.gui.App`.
 - `app/api.py` — World Bank API client. `fetch_indicator()` makes one HTTP call per indicator;
-  `fetch_data()` loops indicators and pivots the combined results into a `(Country, Year, ...)`
-  pandas DataFrame.
+  `_fetch_indicator_batch()` tries to fetch several indicators in one call; `fetch_data()` chunks
+  indicators into batches, falls back per-indicator when a batch is rejected, and pivots the
+  combined results into a `(Country, Year, ...)` pandas DataFrame.
 - `app/countries.py` — fetches and in-memory-caches the country list (`get_countries()`),
   filtering out region/aggregate entries.
 - `app/indicator_catalog.py` — fetches the full ~29,500-indicator World Bank catalog, caching it
@@ -41,16 +42,26 @@ data as clean JSON with no auth required.
   in background `threading.Thread`s with results marshaled back to the main thread via
   `self.after(...)`, since Tkinter itself is not thread-safe.
 
-### The API's one-indicator-per-call constraint
+### The API's indicator-batching constraint
 
-This is the load-bearing fact behind `app/api.py`'s design: the World Bank API accepts only a
-**single indicator per request** — `;`-joining indicator codes fails even for two codes. It does,
-however, accept multiple `;`-joined **countries** and a **year range** (`2022:2024`) combined with
-that one indicator. Because of this, `fetch_data()` loops once per selected indicator (not per
-country or per year), and each call covers all selected countries and the full year span at once,
-filtering client-side to the exact years requested. Do not "optimize" this into combining
-indicators in one call — it doesn't work against the real API, only worth re-testing directly with
-`requests` (not via a summarizing fetch tool) if the API's behavior is ever in question.
+Correction to a previous version of this file: `;`-joining indicator codes does work, but **only**
+with an explicit `source=` query param, and only when every joined code belongs to that same World
+Bank data source (e.g. `source=2` = "World Development Indicators", the source this app's catalog
+and all its built-in indicators come from). Omit `source` (or mix codes from different sources
+under one `source=` value) and the API rejects the whole request with a generic "Invalid value"
+error — it does not partially succeed or say which code was the problem. Countries and the year
+range (`2022:2024`) always combine freely regardless of indicator batching.
+
+Because of this, `app/api.py` batches optimistically: `fetch_data()` chunks selected indicators
+into groups of `MAX_INDICATORS_PER_BATCH`, and `_fetch_indicator_batch()` tries one `source=2`
+call per chunk. If the API rejects a chunk (mixed/unknown sources), that chunk falls back to
+`fetch_indicator()` calls, one per indicator — identical to the original one-call-per-indicator
+behavior, so no indicator is ever silently dropped. In the common case (all-WDI indicators, which
+is everything reachable from this app today) this collapses N indicator calls into 1.
+
+If the API's behavior around this is ever in question, re-test directly with `requests` (not via a
+summarizing fetch tool) — a prior version of this file asserted joined codes never work at all,
+which was wrong; the missing piece was the `source` param.
 
 ### Data flow for a fetch
 
