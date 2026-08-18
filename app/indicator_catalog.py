@@ -61,13 +61,19 @@ def refresh_catalog() -> list[dict]:
 
 
 def search_indicators(catalog: list[dict], query: str, limit: int = 200) -> list[dict]:
-    """Case-insensitive substring match against code and name."""
+    """Match indicators whose code+name contain every whitespace-separated token in the query,
+    each as a substring anywhere (e.g. "agri ar" matches "Agricultural area irrigated").
+    """
     query = query.strip().lower()
     if not query:
         return catalog[:limit]
+    tokens = query.split()
 
-    matches = [
-        ind for ind in catalog
-        if query in ind["code"].lower() or query in ind["name"].lower()
-    ]
-    return matches[:limit]
+    matches = []
+    for ind in catalog:
+        haystack = f'{ind["code"]} {ind["name"]}'.lower()
+        if all(token in haystack for token in tokens):
+            matches.append((haystack, ind))
+
+    matches.sort(key=lambda pair: (query not in pair[0], len(pair[1]["name"])))
+    return [ind for _haystack, ind in matches[:limit]]
