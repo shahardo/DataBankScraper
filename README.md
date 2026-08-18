@@ -19,6 +19,25 @@ python -m venv .venv
 .venv\Scripts\python.exe main.py
 ```
 
+## Building a standalone .exe
+
+To package the app as a single-file Windows executable (no Python install required to run it),
+use [PyInstaller](https://pyinstaller.org/):
+
+```
+.venv\Scripts\pip install pyinstaller
+.venv\Scripts\pyinstaller --onefile --windowed --name DataBankScraper main.py
+```
+
+The exe is written to `dist\DataBankScraper.exe`. `--windowed` suppresses the console window
+since this is a Tkinter GUI app. PyInstaller also creates a `build\` folder and a
+`DataBankScraper.spec` file alongside it — both are safe to delete and will be regenerated on
+the next build.
+
+`indicator_catalog_cache.json` and `indicators.json` are read/written relative to the exe's
+working directory at runtime rather than bundled in, so they'll be (re)created next to wherever
+the exe is run from.
+
 ## Usage
 
 1. **Countries** — type to filter, select one or more (ctrl/shift-click for multiple).

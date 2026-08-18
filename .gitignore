@@ -8,3 +8,8 @@ indicator_catalog_cache.json
 
 # exported reports
 *.xlsx
+
+# PyInstaller build artifacts
+build/
+dist/
+*.spec
