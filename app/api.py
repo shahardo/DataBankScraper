@@ -63,18 +63,24 @@ def fetch_indicator(indicator_code: str, country_codes: list[str], year_start: i
     return all_records
 
 
-def fetch_data(country_codes: list[str], indicators: list[dict], years: list[int]) -> pd.DataFrame:
+def fetch_data(country_codes: list[str], indicators: list[dict], years: list[int], on_progress=None) -> pd.DataFrame:
     """Fetch every selected indicator (one API call per indicator, covering all countries
     and the full year span at once) and pivot into a DataFrame.
 
     Columns: Country, Year, then one column per indicator label.
+
+    If given, on_progress(done, total) is called after each indicator finishes, so callers
+    can estimate remaining time from the average time per completed indicator.
     """
     year_set = set(years)
     year_start, year_end = min(years), max(years)
 
     rows = {}
-    for ind in indicators:
+    total = len(indicators)
+    for i, ind in enumerate(indicators, start=1):
         records = fetch_indicator(ind["code"], country_codes, year_start, year_end)
+        if on_progress:
+            on_progress(i, total)
         for rec in records:
             if int(rec["date"]) not in year_set:
                 continue

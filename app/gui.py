@@ -2,6 +2,7 @@
 
 import datetime
 import threading
+import time
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
@@ -13,17 +14,51 @@ from app.indicator_catalog import load_or_fetch_catalog, refresh_catalog, search
 CURRENT_YEAR = datetime.date.today().year
 
 
+def _status_style(text: str) -> tuple[str, str]:
+    """Pick (background, foreground) colors for a status badge based on message content."""
+    lowered = text.lower()
+    if "fail" in lowered or "error" in lowered:
+        return "#C62828", "white"  # red
+    if "no data" in lowered:
+        return "#B26A00", "white"  # amber
+    if "ready" in lowered or "fetched" in lowered or "loaded" in lowered or "added" in lowered:
+        return "#2E7D32", "white"  # green
+    return "#1565C0", "white"  # blue (in-progress)
+
+
+def _apply_status_style(label: tk.Label, text: str):
+    bg, fg = _status_style(text)
+    label.configure(bg=bg, fg=fg)
+
+
+def _make_excel_icon() -> tk.PhotoImage:
+    """Small green spreadsheet-style icon for the Export to Excel button."""
+    size = 16
+    icon = tk.PhotoImage(width=size, height=size)
+    green = "#1D6F42"
+    white = "#FFFFFF"
+    icon.put(green, to=(0, 0, size, size))
+    for x in range(0, size, 4):
+        icon.put(white, to=(x, 0, x + 1, size))
+    for y in range(0, size, 4):
+        icon.put(white, to=(0, y, size, y + 1))
+    return icon
+
+
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("World Bank DataBank Explorer")
-        self.geometry("1100x700")
+        self.geometry("900x700")
 
         self.countries: list[dict] = []
         self.country_name_to_code: dict[str, str] = {}
         self.indicators: list[dict] = config.load_indicators()
         self.indicator_vars: dict[str, tk.BooleanVar] = {}
         self.results_df = None
+
+        style = ttk.Style(self)
+        style.configure("Small.TButton", padding=(4, 2), font=("TkDefaultFont", 8))
 
         self._build_layout()
         self._load_countries_async()
@@ -42,10 +77,16 @@ class App(tk.Tk):
         run_frame.pack(side=tk.TOP, fill=tk.X)
         self.run_button = ttk.Button(run_frame, text="Run", command=self._on_run)
         self.run_button.pack(side=tk.LEFT)
-        self.export_button = ttk.Button(run_frame, text="Export to Excel", command=self._on_export, state=tk.DISABLED)
+        self.export_icon = _make_excel_icon()
+        self.export_button = ttk.Button(run_frame, text=" Export to Excel", image=self.export_icon,
+                                         compound=tk.LEFT, command=self._on_export, state=tk.DISABLED)
         self.export_button.pack(side=tk.LEFT, padx=8)
         self.status_var = tk.StringVar(value="Loading countries...")
-        ttk.Label(run_frame, textvariable=self.status_var).pack(side=tk.LEFT, padx=8)
+        self.status_label = tk.Label(run_frame, textvariable=self.status_var, padx=8, pady=2)
+        self.status_label.pack(side=tk.LEFT, padx=8)
+        _apply_status_style(self.status_label, self.status_var.get())
+        self.status_var.trace_add("write", lambda *_: _apply_status_style(self.status_label, self.status_var.get()))
+        self.progress = ttk.Progressbar(run_frame, mode="determinate", length=140)
 
         results_frame = ttk.Frame(self, padding=8)
         results_frame.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
@@ -113,8 +154,8 @@ class App(tk.Tk):
         self.indicators_list_frame.pack(fill=tk.BOTH, expand=True)
         self._render_indicator_checklist()
 
-        ttk.Button(frame, text="Search all indicators...", command=self._open_indicator_browser).pack(
-            side=tk.BOTTOM, fill=tk.X, pady=(6, 0))
+        ttk.Button(frame, text="Search all indicators...", style="Small.TButton",
+                   command=self._open_indicator_browser).pack(side=tk.BOTTOM, anchor="e", pady=(6, 0))
 
     # ---------- countries ----------
 
@@ -212,34 +253,52 @@ class App(tk.Tk):
             messagebox.showerror("Missing selection", "Select at least one indicator.")
             return
 
+        total = len(indicators)
         self.run_button.config(state=tk.DISABLED)
         self.export_button.config(state=tk.DISABLED)
-        self.status_var.set("Fetching data...")
+        self.status_var.set(f"Fetching data... (0/{total} indicators)")
+        self.progress.config(maximum=total, value=0)
+        self.progress.pack(side=tk.LEFT, padx=8)
+        self._fetch_start_time = time.time()
+
+        def on_progress(done, total):
+            elapsed = time.time() - self._fetch_start_time
+            remaining = max(elapsed / done * (total - done), 0)
+
+            def update():
+                self.progress.config(value=done)
+                if done < total:
+                    self.status_var.set(
+                        f"Fetching data... ({done}/{total} indicators, ~{remaining:.0f}s remaining)")
+
+            self.after(0, update)
 
         def worker():
             try:
-                df = fetch_data(countries, indicators, years)
+                df = fetch_data(countries, indicators, years, on_progress=on_progress)
             except (WorldBankAPIError, Exception) as exc:
                 self.after(0, lambda: self._on_run_error(exc))
                 return
-            self.after(0, lambda: self._on_run_done(df))
+            self.after(0, lambda: self._on_run_done(df, time.time() - self._fetch_start_time))
 
         threading.Thread(target=worker, daemon=True).start()
 
     def _on_run_error(self, exc):
+        self.progress.pack_forget()
         self.run_button.config(state=tk.NORMAL)
         self.status_var.set("Error")
         messagebox.showerror("Fetch failed", str(exc))
 
-    def _on_run_done(self, df):
+    def _on_run_done(self, df, elapsed):
+        self.progress.pack_forget()
         self.run_button.config(state=tk.NORMAL)
         self.results_df = df
         self._populate_results_table(df)
         if df.empty:
-            self.status_var.set("No data found for that selection.")
+            self.status_var.set(f"No data found for that selection ({elapsed:.1f}s).")
             self.export_button.config(state=tk.DISABLED)
         else:
-            self.status_var.set(f"{len(df)} row(s) fetched.")
+            self.status_var.set(f"{len(df)} row(s) fetched in {elapsed:.1f}s.")
             self.export_button.config(state=tk.NORMAL)
 
     def _populate_results_table(self, df):
@@ -290,7 +349,10 @@ class IndicatorBrowser(tk.Toplevel):
         ttk.Button(top, text="Refresh catalog", command=self._refresh_catalog_async).pack(side=tk.LEFT, padx=(6, 0))
 
         self.status_var = tk.StringVar(value="Loading indicator catalog...")
-        ttk.Label(self, textvariable=self.status_var, padding=(6, 0)).pack(side=tk.TOP, fill=tk.X)
+        self.status_label = tk.Label(self, textvariable=self.status_var, padx=6, pady=2, anchor="w")
+        self.status_label.pack(side=tk.TOP, fill=tk.X)
+        _apply_status_style(self.status_label, self.status_var.get())
+        self.status_var.trace_add("write", lambda *_: _apply_status_style(self.status_label, self.status_var.get()))
 
         table_frame = ttk.Frame(self, padding=6)
         table_frame.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
