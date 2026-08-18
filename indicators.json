@@ -1,0 +1,22 @@
+[
+  {
+    "code": "NY.GDP.MKTP.CD",
+    "label": "GDP (current US$)"
+  },
+  {
+    "code": "NV.IND.MANF.ZS",
+    "label": "Manufacturing, value added (% of GDP)"
+  },
+  {
+    "code": "NV.AGR.TOTL.ZS",
+    "label": "Agriculture, forestry & fishing, value added (% of GDP)"
+  },
+  {
+    "code": "SP.POP.TOTL",
+    "label": "Population, total"
+  },
+  {
+    "code": "SP.POP.1564.TO.ZS",
+    "label": "Population ages 15-64 (% of total population)"
+  }
+]
