@@ -31,6 +31,23 @@ def _apply_status_style(label: tk.Label, text: str):
     label.configure(bg=bg, fg=fg)
 
 
+def _format_cell(v):
+    """Format a result table cell: numeric values get magnitude-based precision
+    (#0.00 below 100, #,##0.0 from 100 to 1000, #,##0 above 1000); everything else passes through."""
+    if v is None or (isinstance(v, float) and v != v):
+        return ""
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, (int, float)):
+        abs_v = abs(v)
+        if abs_v < 100:
+            return f"{v:,.2f}"
+        if abs_v < 1000:
+            return f"{v:,.1f}"
+        return f"{v:,.0f}"
+    return v
+
+
 def _make_excel_icon() -> tk.PhotoImage:
     """Small green spreadsheet-style icon for the Export to Excel button."""
     size = 16
@@ -309,7 +326,7 @@ class App(tk.Tk):
             self.tree.heading(col, text=col)
             self.tree.column(col, width=140, anchor="center")
         for _, row in df.iterrows():
-            values = ["" if v is None or (isinstance(v, float) and v != v) else v for v in row]
+            values = [_format_cell(v) for v in row]
             self.tree.insert("", tk.END, values=values)
 
     def _on_export(self):
